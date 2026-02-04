@@ -63,20 +63,19 @@ export async function buildMessageTx(
   await tx.completeInputsByCapacity(signer);
   await tx.completeFeeBy(signer, 1000);
   const txHash = await signer.sendTransaction(tx);
-  alert(`The transaction hash is ${txHash}`);
-
   return txHash;
 }
 
-export async function readOnChainMessage(txHash: string, index = "0x0") {
+export async function readOnChainMessage(
+  txHash: string,
+  index = "0x0"
+): Promise<string> {
   const cell = await cccClient.getCellLive({ txHash, index }, true);
   if (cell == null) {
-    return alert("cell not found, please retry later");
+    throw new Error("Cell not found. The transaction may still be pending.");
   }
   const data = cell.outputData;
-  const msg = hexToUtf8(data);
-  alert("read msg: " + msg);
-  return msg;
+  return hexToUtf8(data);
 }
 
 export function shannonToCKB(amount: bigint){

@@ -8,104 +8,178 @@ import {
   shannonToCKB,
 } from "./lib";
 import { Script } from "@ckb-ccc/core";
+import "./styles.css";
 
 const container = document.getElementById("root");
-const root = createRoot(container)
+const root = createRoot(container!);
 root.render(<App />);
 
 export function App() {
-  // default value: first account privkey from offckb
-  const [privKey, setPrivKey] = useState(
-    "0x6109170b275a09ad54877b82f7d9930f88cab5717d484fb4741ae9d1dd078cd6"
-  );
+  const [privKey, setPrivKey] = useState("");
+  const [privKeyTouched, setPrivKeyTouched] = useState(false);
   const [fromAddr, setFromAddr] = useState("");
   const [fromLock, setFromLock] = useState<Script>();
   const [balance, setBalance] = useState("0");
 
   const [message, setMessage] = useState("hello common knowledge base!");
-  const [txHash, setTxHash] = useState<string>();
+  const [txHash, setTxHash] = useState("");
+  const [readTxHash, setReadTxHash] = useState("");
+
+  const [writeLoading, setWriteLoading] = useState(false);
+  const [readLoading, setReadLoading] = useState(false);
+  const [status, setStatus] = useState<{ type: "success" | "error"; text: string } | null>(null);
+  const [readResult, setReadResult] = useState<string | null>(null);
+
+  const privKeyValid = /^0x[0-9a-fA-F]{64}$/.test(privKey);
+  const showPrivKeyError = privKeyTouched && privKey.length > 0 && !privKeyValid;
 
   useEffect(() => {
     const updateFromInfo = async () => {
-      const { lockScript, address } = await generateAccountFromPrivateKey(privKey);
-      const capacity = await capacityOf(address);
-      setFromAddr(address);
-      setFromLock(lockScript);
-      setBalance(shannonToCKB(capacity).toString());
+      if (!privKeyValid) return;
+      try {
+        const { lockScript, address } = await generateAccountFromPrivateKey(privKey);
+        const capacity = await capacityOf(address);
+        setFromAddr(address);
+        setFromLock(lockScript);
+        setBalance(shannonToCKB(capacity).toString());
+      } catch (e) {
+        setStatus({ type: "error", text: e instanceof Error ? e.message : "Failed to load account" });
+      }
     };
-
-    if (privKey) {
-      updateFromInfo();
-    }
-  }, [privKey]);
+    updateFromInfo();
+  }, [privKey, privKeyValid]);
 
   const onInputPrivKey = (e: React.ChangeEvent<HTMLInputElement>) => {
-    // Regular expression to match a valid private key with "0x" prefix
-    const priv = e.target.value;
-    const privateKeyRegex = /^0x[0-9a-fA-F]{64}$/;
+    setPrivKey(e.target.value);
+    setPrivKeyTouched(true);
+    setStatus(null);
+  };
 
-    const isValid = privateKeyRegex.test(priv);
-    if (isValid) {
-      setPrivKey(priv);
-    } else {
-      alert(
-        `Invalid private key: must start with 0x and 32 bytes length. Ensure you're using a valid private key from the offckb accounts list.`
-      );
+  const handleWrite = async () => {
+    if (!privKeyValid || !message.trim()) return;
+    setWriteLoading(true);
+    setStatus(null);
+    setReadResult(null);
+    try {
+      const hash = await buildMessageTx(message.trim(), privKey);
+      setTxHash(hash);
+      setReadTxHash(hash);
+      setStatus({ type: "success", text: `Transaction sent. Hash: ${hash}` });
+    } catch (e) {
+      setStatus({
+        type: "error",
+        text: e instanceof Error ? e.message : "Failed to send transaction",
+      });
+    } finally {
+      setWriteLoading(false);
     }
   };
 
-  const enabled = +balance > 0 && message.length > 0;
-  const enabledRead = !!txHash;
+  const handleRead = async () => {
+    const hash = readTxHash.trim();
+    if (!hash) return;
+    setReadLoading(true);
+    setStatus(null);
+    setReadResult(null);
+    try {
+      const msg = await readOnChainMessage(hash);
+      setReadResult(msg);
+      setStatus({ type: "success", text: "Message read successfully." });
+    } catch (e) {
+      setStatus({
+        type: "error",
+        text: e instanceof Error ? e.message : "Failed to read cell",
+      });
+    } finally {
+      setReadLoading(false);
+    }
+  };
+
+  const enabledWrite = +balance > 0 && message.trim().length > 0 && privKeyValid && !writeLoading;
+  const enabledRead = readTxHash.trim().length > 0 && !readLoading;
 
   return (
-    <div>
+    <div className="app">
       <h1>Store Data on Cell</h1>
-      <label htmlFor="private-key">Private Key: </label>&nbsp;
-      <input
-        id="private-key"
-        type="text"
-        value={privKey}
-        onChange={onInputPrivKey}
-      />
-      <ul>
-        <li>CKB Address: {fromAddr}</li>
-        <li>
-          Current Lock Script:
-          <pre>{JSON.stringify(fromLock, null, 2)}</pre>
-        </li>
+      <p className="subtitle">Write and read UTF-8 data on CKB cells</p>
 
-        <li>Total capacity: {balance} CKB</li>
-      </ul>
-      <label htmlFor="message">write message: </label>&nbsp;
-      <input
-        id="message"
-        type="text"
-        value={message}
-        onChange={(e) => setMessage(e.target.value)}
-      />
-      &nbsp;
-      <small>Tx fee: 0.001 CKB</small>
-      <br />
-      <br />
-      <button
-        disabled={!enabled}
-        onClick={() => {
-          buildMessageTx(message, privKey).then(txHash => setTxHash(txHash));
-        }}
-      >
-        Write
-      </button>
-      <hr />
-      {txHash && <li>tx Hash: {txHash}</li>}
-      <button
-        disabled={!enabledRead}
-        onClick={() => {
-          readOnChainMessage(txHash);
-        }}
-      >
-        Read
-      </button>
-     
+      <section className="card">
+        <h2>Account</h2>
+        <label htmlFor="private-key">Private key (0x + 64 hex chars)</label>
+        <input
+          id="private-key"
+          type="password"
+          value={privKey}
+          onChange={onInputPrivKey}
+          onBlur={() => setPrivKeyTouched(true)}
+          placeholder="0x..."
+          className={showPrivKeyError ? "input-error" : ""}
+        />
+        {showPrivKeyError && (
+          <p className="error-text">Invalid: must be 0x followed by 64 hex characters</p>
+        )}
+        {privKeyValid && (
+          <ul className="info-list">
+            <li><strong>Address:</strong> <code>{fromAddr || "…"}</code></li>
+            <li><strong>Lock script:</strong> <pre>{JSON.stringify(fromLock, null, 2)}</pre></li>
+            <li><strong>Balance:</strong> {balance} CKB</li>
+          </ul>
+        )}
+      </section>
+
+      <section className="card">
+        <h2>Write</h2>
+        <label htmlFor="message">Message to store on-chain</label>
+        <input
+          id="message"
+          type="text"
+          value={message}
+          onChange={(e) => setMessage(e.target.value)}
+          placeholder="Your message..."
+        />
+        <p className="hint">Tx fee: ~0.001 CKB</p>
+        <button
+          className="btn btn-primary"
+          disabled={!enabledWrite}
+          onClick={handleWrite}
+        >
+          {writeLoading ? "Sending…" : "Write"}
+        </button>
+      </section>
+
+      {status && (
+        <div className={`status status-${status.type}`} role="alert">
+          {status.text}
+        </div>
+      )}
+
+      <section className="card">
+        <h2>Read</h2>
+        <label htmlFor="read-tx-hash">Transaction hash (from Write or any past tx)</label>
+        <input
+          id="read-tx-hash"
+          type="text"
+          value={readTxHash}
+          onChange={(e) => setReadTxHash(e.target.value)}
+          placeholder="0x..."
+        />
+        <button
+          className="btn btn-secondary"
+          disabled={!enabledRead}
+          onClick={handleRead}
+        >
+          {readLoading ? "Reading…" : "Read"}
+        </button>
+        {txHash && (
+          <p className="hint">Last written tx: <code className="tx-hash">{txHash}</code></p>
+        )}
+        {readResult !== null && (
+          <div className="read-result">
+            <strong>On-chain message:</strong>
+            <blockquote>{readResult}</blockquote>
+          </div>
+        )}
+      </section>
     </div>
   );
 }
